@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="robots" content="noindex,nofollow">
+<title>Trailer</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  #p { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0; }
+</style>
+</head>
+<body>
+<div id="p"></div>
+<script>
+/*
+ * Trailer player for a private family app. YouTube only plays embedded videos on pages with a
+ * real web address, so the app shows trailers through this page.
+ *
+ * Usage: ?v=<YouTube video id>&k=<access code>. Without the right access code nothing loads
+ * (only a hash of the code is stored here). Messages to the parent window:
+ *   {trailer:'ready'} {trailer:'ended'} {trailer:'error', code}
+ * Messages accepted from the parent: {cmd:'toggle'} {cmd:'seek', by:<seconds>}
+ */
+(function () {
+  var KEY_SHA256 = 'cf5a5f0c2006bf46bd16fa741155703b1192d311d8f4e440703fdc8f9b5e04a3';
+  var q = {};
+  location.search.slice(1).split('&').forEach(function (kv) {
+    var i = kv.indexOf('=');
+    if (i > 0) q[decodeURIComponent(kv.slice(0, i))] = decodeURIComponent(kv.slice(i + 1));
+  });
+  function tell(msg) { try { parent.postMessage(JSON.stringify(msg), '*'); } catch (e) {} }
+  function hex(buf) { return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ('0' + b.toString(16)).slice(-2); }).join(''); }
+
+  var vid = q.v || '';
+  if (!/^[A-Za-z0-9_-]{11}$/.test(vid) || !q.k || !window.crypto || !crypto.subtle) { tell({ trailer: 'error', code: 'bad-request' }); return; }
+
+  crypto.subtle.digest('SHA-256', new TextEncoder().encode(q.k)).then(function (h) {
+    if (hex(h) !== KEY_SHA256) { tell({ trailer: 'error', code: 'denied' }); return; }
+    var player;
+    window.onYouTubeIframeAPIReady = function () {
+      player = new YT.Player('p', {
+        videoId: vid,
+        host: 'https://www.youtube-nocookie.com',
+        playerVars: { autoplay: 1, playsinline: 1, rel: 0, modestbranding: 1, fs: 0, origin: location.origin },
+        events: {
+          onReady: function (e) { e.target.playVideo(); tell({ trailer: 'ready' }); },
+          onStateChange: function (e) { if (e.data === 0) tell({ trailer: 'ended' }); },
+          onError: function (e) { tell({ trailer: 'error', code: e.data }); }
+        }
+      });
+    };
+    window.addEventListener('message', function (ev) {
+      var m; try { m = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data; } catch (e) { return; }
+      if (!m || !player || !player.getPlayerState) return;
+      if (m.cmd === 'toggle') { if (player.getPlayerState() === 1) player.pauseVideo(); else player.playVideo(); }
+      if (m.cmd === 'seek') player.seekTo(Math.max(0, player.getCurrentTime() + (Number(m.by) || 0)), true);
+    });
+    var s = document.createElement('script');
+    s.src = 'https://www.youtube.com/iframe_api';
+    document.head.appendChild(s);
+  });
+})();
+</script>
+</body>
+</html>
